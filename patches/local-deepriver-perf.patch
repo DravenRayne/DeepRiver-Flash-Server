@@ -1,0 +1,1463 @@
+diff --git c/src/models/deepseek41flash/kernels/rocm/ds41_expert_gemv.hip.cpp w/src/models/deepseek41flash/kernels/rocm/ds41_expert_gemv.hip.cpp
+index f855778..0a0a583 100644
+--- c/src/models/deepseek41flash/kernels/rocm/ds41_expert_gemv.hip.cpp
++++ w/src/models/deepseek41flash/kernels/rocm/ds41_expert_gemv.hip.cpp
+@@ -1558,22 +1558,22 @@ int dispatch_group_widths(const void* w, const void* w_up,
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           groups, x, x_slot, slots_per_x, y, m, k, zero_dropped, first);
+     if (cols <= 4) {
+-      constexpr bool kUseTask = kType == 29 || kType == 17 || kType == 22;
++      constexpr bool kUseTask = kType == 29 || kType == 17 || kType == 22 || kType == 16;
+       constexpr bool kHoist = kType == 19;
+-      return launch_group<kType, kUseTask ? UTask : U, false, 4, kUseTask,
++      return launch_group<kType, U, false, 4, kUseTask,
+                           kHoist>(w, w_up, w_table, w_up_table, route_w, limit,
+                                   expert_bytes, plan, groups, x, x_slot,
+                                   slots_per_x, y, m, k, zero_dropped, first);
+     }
+     if (cols <= 6) {
+-      constexpr bool kUseTask = kIq1 || kType == 17 || kType == 22;
+-      return launch_group<kType, kUseTask ? UTask : U, false, 6, kUseTask>(
++      constexpr bool kUseTask = kIq1 || kType == 17 || kType == 22 || kType == 16;
++      return launch_group<kType, U, false, 6, kUseTask>(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           groups, x, x_slot, slots_per_x, y, m, k, zero_dropped, first);
+     }
+     if (cols <= 8) {
+-      constexpr bool kUseTask = kIq1 || kType == 17 || kType == 22;
+-      return launch_group<kType, kUseTask ? UTask : U, false, 8, kUseTask>(
++      constexpr bool kUseTask = kIq1 || kType == 17 || kType == 22 || kType == 16;
++      return launch_group<kType, U, false, 8, kUseTask>(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           groups, x, x_slot, slots_per_x, y, m, k, zero_dropped, first);
+     }
+@@ -1760,9 +1760,12 @@ extern "C" int ds41_v41_gemv_experts(int type, const void* w,
+                                      float* y, uint32_t m, uint32_t k,
+                                      const void* const* w_table,
+                                      int zero_dropped) {
+-  return dispatch(type, w, nullptr, w_table, nullptr, nullptr, 0.0f,
+-                  expert_bytes, ids, slots, x, x_slot, slots_per_x, y, m, k,
+-                  zero_dropped);
++  const int rc =
++      dispatch(type, w, nullptr, w_table, nullptr, nullptr, 0.0f, expert_bytes,
++               ids, slots, x, x_slot, slots_per_x, y, m, k, zero_dropped);
++  if (rc == 0)
++    ds41_v41_bridge(slots * expert_bytes);
++  return rc;
+ }
+ 
+ extern "C" int ds41_v41_gemv_experts_swiglu(
+@@ -1773,9 +1776,12 @@ extern "C" int ds41_v41_gemv_experts_swiglu(
+     const void* const* w_up_table, int zero_dropped) {
+   if (!gate || !up)
+     return 1;
+-  return dispatch(type, gate, up, w_table, w_up_table, route_w, limit,
+-                  expert_bytes, ids, slots, x, x_slot, slots_per_x, y, m, k,
+-                  zero_dropped);
++  const int rc = dispatch(type, gate, up, w_table, w_up_table, route_w, limit,
++                          expert_bytes, ids, slots, x, x_slot, slots_per_x, y,
++                          m, k, zero_dropped);
++  if (rc == 0)
++    ds41_v41_bridge(2 * slots * expert_bytes);
++  return rc;
+ }
+ 
+ extern "C" int ds41_v41_expert_plan(const int32_t* ids, uint32_t slots,
+@@ -1827,12 +1833,13 @@ GemmStats g_gemm_stats;
+ 
+ }  // namespace
+ 
+-extern "C" int ds41_v41_gemv_experts_grouped(
+-    int type, const void* w, const void* w_up, const float* route_w,
+-    float limit, uint64_t expert_bytes, const int32_t* plan, uint32_t slots,
+-    uint32_t cols, const float* x, uint32_t x_slot, uint32_t slots_per_x,
+-    float* y, uint32_t m, uint32_t k, const void* const* w_table,
+-    const void* const* w_up_table, int zero_dropped) {
++namespace {
++int grouped_impl(int type, const void* w, const void* w_up,
++                 const float* route_w, float limit, uint64_t expert_bytes,
++                 const int32_t* plan, uint32_t slots, uint32_t cols,
++                 const float* x, uint32_t x_slot, uint32_t slots_per_x,
++                 float* y, uint32_t m, uint32_t k, const void* const* w_table,
++                 const void* const* w_up_table, int zero_dropped) {
+   if (g_gemm_stats.enabled && cols >= 1 && cols <= 8 && type >= 0 &&
+       type < 32) {
+     /* The plan's single-slot array marks the slots that shared an expert, so
+@@ -1876,15 +1883,15 @@ extern "C" int ds41_v41_gemv_experts_grouped(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           slots, cols, x, x_slot, slots_per_x, y, m, k, zero_dropped, min_cols);
+     case 29:
+-      return dispatch_group<29, 1, 9>(
++      return dispatch_group<29, 1, 9, 4>(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           slots, cols, x, x_slot, slots_per_x, y, m, k, zero_dropped, min_cols);
+     case 16:
+-      return dispatch_group<16, 2, 9, 1>(
++      return dispatch_group<16, 4, 4, 1>(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           slots, cols, x, x_slot, slots_per_x, y, m, k, zero_dropped, min_cols);
+     case 17:
+-      return dispatch_group<17, 2>(
++      return dispatch_group<17, 4, 2, 2>(
+           w, w_up, w_table, w_up_table, route_w, limit, expert_bytes, plan,
+           slots, cols, x, x_slot, slots_per_x, y, m, k, zero_dropped, min_cols);
+     case 22:
+@@ -1899,3 +1906,19 @@ extern "C" int ds41_v41_gemv_experts_grouped(
+       return 1;
+   }
+ }
++}  // namespace
++
++extern "C" int ds41_v41_gemv_experts_grouped(
++    int type, const void* w, const void* w_up, const float* route_w,
++    float limit, uint64_t expert_bytes, const int32_t* plan, uint32_t slots,
++    uint32_t cols, const float* x, uint32_t x_slot, uint32_t slots_per_x,
++    float* y, uint32_t m, uint32_t k, const void* const* w_table,
++    const void* const* w_up_table, int zero_dropped) {
++  const int rc = grouped_impl(type, w, w_up, route_w, limit, expert_bytes, plan,
++                              slots, cols, x, x_slot, slots_per_x, y, m, k,
++                              w_table, w_up_table, zero_dropped);
++  /* At most `slots` distinct experts: the bridge's estimate. */
++  if (rc == 0)
++    ds41_v41_bridge((w_up ? 2 : 1) * slots * expert_bytes);
++  return rc;
++}
+diff --git c/src/models/deepseek41flash/kernels/rocm/ds41_gemv.hip.cpp w/src/models/deepseek41flash/kernels/rocm/ds41_gemv.hip.cpp
+index 51de184..e6658b2 100644
+--- c/src/models/deepseek41flash/kernels/rocm/ds41_gemv.hip.cpp
++++ w/src/models/deepseek41flash/kernels/rocm/ds41_gemv.hip.cpp
+@@ -786,14 +786,43 @@ int run(int type, const void* w, const void* w_up, float limit, const float* x,
+   }
+ }
+ 
++/* Weight bytes of an m x k matrix of a run() type. */
++uint64_t matrix_bytes(int type, uint32_t m, uint32_t k) {
++  const uint64_t blocks = (uint64_t)m * (k / 256);
++  switch (type) {
++    case 13:
++      return blocks * Format<13>::kBlockBytes;
++    case 8:
++      return blocks * Format<8>::kBlockBytes;
++    case 12:
++      return blocks * Format<12>::kBlockBytes;
++    case 14:
++      return blocks * Format<14>::kBlockBytes;
++    default:
++      return 0;
++  }
++}
++
++/* run(), then the bridge after a launch that streams `bytes`. */
++int run_bridged(uint64_t bytes, int type, const void* w, const void* w_up,
++                float limit, const float* x, float* y, uint32_t m, uint32_t k,
++                uint32_t rows_per_x, int slices, Second second, Tokens tokens) {
++  const int rc =
++      run(type, w, w_up, limit, x, y, m, k, rows_per_x, slices, second, tokens);
++  if (rc == 0)
++    ds41_v41_bridge(bytes);
++  return rc;
++}
++
+ }  // namespace
+ 
+ extern "C" int ds41_v41_gemv(int type, const void* w, const float* x, float* y,
+                              uint32_t m, uint32_t k, uint32_t rows_per_x,
+                              int slices, uint32_t n, uint64_t x_stride,
+                              uint32_t y_stride) {
+-  return run(type, w, nullptr, 0.0f, x, y, m, k, rows_per_x, slices,
+-             Second{nullptr, nullptr, 0}, Tokens{n, x_stride, y_stride});
++  return run_bridged(matrix_bytes(type, m, k), type, w, nullptr, 0.0f, x, y, m,
++                     k, rows_per_x, slices, Second{nullptr, nullptr, 0},
++                     Tokens{n, x_stride, y_stride});
+ }
+ 
+ extern "C" int ds41_v41_gemv_pair(int type, const void* w1, float* y1,
+@@ -802,8 +831,9 @@ extern "C" int ds41_v41_gemv_pair(int type, const void* w1, float* y1,
+                                   int slices, uint32_t n) {
+   if (!w2 || m2 == 0)
+     return 1;
+-  return run(type, w1, nullptr, 0.0f, x, y1, m1 + m2, k, 0, slices,
+-             Second{w2, y2, m1}, Tokens{n, k, m1});
++  return run_bridged(matrix_bytes(type, m1 + m2, k), type, w1, nullptr, 0.0f, x,
++                     y1, m1 + m2, k, 0, slices, Second{w2, y2, m1},
++                     Tokens{n, k, m1});
+ }
+ 
+ extern "C" int ds41_v41_gemv_swiglu(int type, const void* gate, const void* up,
+@@ -812,8 +842,9 @@ extern "C" int ds41_v41_gemv_swiglu(int type, const void* gate, const void* up,
+                                     uint32_t n) {
+   if (!up)
+     return 1;
+-  return run(type, gate, up, limit, x, y, m, k, 0, slices,
+-             Second{nullptr, nullptr, 0}, Tokens{n, k, m});
++  return run_bridged(2 * matrix_bytes(type, m, k), type, gate, up, limit, x, y,
++                     m, k, 0, slices, Second{nullptr, nullptr, 0},
++                     Tokens{n, k, m});
+ }
+ 
+ namespace {
+diff --git c/src/models/deepseek41flash/kernels/rocm/ds41_v41.h w/src/models/deepseek41flash/kernels/rocm/ds41_v41.h
+index 989f281..aab27bf 100644
+--- c/src/models/deepseek41flash/kernels/rocm/ds41_v41.h
++++ w/src/models/deepseek41flash/kernels/rocm/ds41_v41.h
+@@ -17,6 +17,15 @@
+ extern "C" {
+ #endif
+ 
++/* After a launch that streams at least DS41_V41_BRIDGE_BYTES (about 60 us
++ * of DRAM reads), an empty kernel launched on the null stream without its
++ * barrier: the next ordered kernel then starts about 4 us sooner after the
++ * long one ends (the command processor resolves the barrier of the packet
++ * right behind a long kernel late). Smaller launches skip it, where the
++ * extra packet costs more than it saves. Changes no ordering or results. */
++#define DS41_V41_BRIDGE_BYTES (14ull << 20)
++void ds41_v41_bridge(uint64_t bytes);
++
+ /* out[t, r] = sum_k W[r, k] * x[t, k]; W is row-major BF16 or F32. */
+ int ds41_v41_matmul_bf16(const uint16_t* w, const float* x, float* out,
+                          uint32_t rows, uint32_t k, uint32_t n);
+@@ -439,12 +448,13 @@ int ds41_v41_route(const float* logits, const float* bias, int32_t* ids,
+                    float route_scale, uint32_t n);
+ /* Fused decode BF16 router matvec + top-k route for n <= 32 tokens and
+  * n_experts <= 512. Writes logits as matmul_bf16_vec8 and selects ids/weights
+- * bit-identically to ds41_v41_route. */
++ * bit-identically to ds41_v41_route. Runs on `stream`. */
+ #define DS41_V41_ROUTER_FUSED_MAX_TOKENS 32
+ int ds41_v41_router_bf16_route(const uint16_t* w, const float* x, float* logits,
+                                const float* bias, int32_t* ids, float* weights,
+                                uint32_t n_experts, uint32_t dim, uint32_t k,
+-                               float route_scale, uint32_t n);
++                               float route_scale, uint32_t n,
++                               hipStream_t stream);
+ 
+ /* out[s, i] = weight[s] * silu(min(gate, limit)) * clamp(up, -limit, limit);
+  * weight may be NULL. */
+diff --git c/src/models/deepseek41flash/kernels/rocm/ds41_v41.hip.cpp w/src/models/deepseek41flash/kernels/rocm/ds41_v41.hip.cpp
+index dedb5ff..f9e625a 100644
+--- c/src/models/deepseek41flash/kernels/rocm/ds41_v41.hip.cpp
++++ w/src/models/deepseek41flash/kernels/rocm/ds41_v41.hip.cpp
+@@ -1,6 +1,7 @@
+ /* DeepSeek V4.1 Flash decode and prefill kernels; see ds41_v41.h. */
+ #include "ds41_v41.h"
+ 
++#include <hip/hip_ext.h>
+ #include <hip/hip_fp16.h>
+ #include <hip/hip_runtime.h>
+ 
+@@ -8,6 +9,7 @@
+ #include <array>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include <type_traits>
+ #include <utility>
+ 
+@@ -352,6 +354,69 @@ __global__ void matmul_bf16_vec8_batch_kernel(const uint16_t* w,
+   }
+ }
+ 
++/* Multi-token BF16 matmul with the activation tile cached once per block in
++ * LDS: the eight weight rows of a block all read the same token tiles, so
++ * staging them removes the repeated L2 traffic of the streaming kernel. The
++ * per-lane accumulation order is the single-token kernel's exactly (tiles
++ * advance in 1024-value steps, a multiple of the 32-lane stride). All rows of
++ * a block belong to one group when groups > 1 (m is a multiple of the block
++ * row count). */
++template<int kTokens, int kTile = 1024>
++__global__ __launch_bounds__(kThreads)
++void matmul_bf16_vec8_batch_tile_kernel(const uint16_t* w, const float* x,
++                                        float* out, uint32_t rows, uint32_t k,
++                                        uint32_t groups, uint32_t m) {
++  const uint32_t rpb = blockDim.x / warpSize;
++  const uint32_t row = blockIdx.x * rpb + threadIdx.x / warpSize;
++  const uint32_t lane = threadIdx.x % warpSize;
++  const bool valid = row < rows;
++  const uint32_t group = valid ? row / m : 0;
++  __shared__ __align__(16) float xs[kTokens][kTile];
++  float acc[kTokens] = {};
++  for (uint32_t k0 = 0; k0 < k; k0 += kTile) {
++    const uint32_t len = k - k0 < kTile ? k - k0 : kTile;
++    const uint32_t total = (uint32_t)kTokens * len;
++    for (uint32_t i = threadIdx.x; i < total; i += kThreads) {
++      const uint32_t t = i / len;
++      const uint32_t j = i - t * len;
++      xs[t][j] = x[((uint64_t)t * groups + group) * k + k0 + j];
++    }
++    __syncthreads();
++    if (valid) {
++      const uint4* r = reinterpret_cast<const uint4*>(
++          w + (uint64_t)row * k + k0);
++      const uint32_t count = len / 8;
++#pragma unroll 4
++      for (uint32_t ii = lane; ii < count; ii += warpSize) {
++        const uint4 packed = r[ii];
++        const uint32_t words[4] = {packed.x, packed.y, packed.z, packed.w};
++        float wv[8];
++#pragma unroll
++        for (uint32_t e = 0; e < 4; ++e) {
++          wv[2 * e] = __uint_as_float(words[e] << 16);
++          wv[2 * e + 1] = __uint_as_float(words[e] & 0xffff0000u);
++        }
++#pragma unroll
++        for (int t = 0; t < kTokens; ++t) {
++          const float4* xt = reinterpret_cast<const float4*>(xs[t] + 8 * ii);
++          acc[t] = bf16_dot8_fma(acc[t], wv, xt[0], xt[1]);
++        }
++      }
++    }
++    __syncthreads();
++  }
++  if (!valid)
++    return;
++#pragma unroll
++  for (int t = 0; t < kTokens; ++t) {
++    float v = acc[t];
++    for (int o = warpSize / 2; o > 0; o >>= 1)
++      v += __shfl_xor(v, o);
++    if (lane == 0)
++      out[(uint64_t)t * rows + row] = v;
++  }
++}
++
+ /* Batched BF16 matmul on the matrix cores. Each FP32 activation splits into
+  * three bfloat16 terms (hi + mid + lo, rounded in turn: together they carry
+  * the full FP32 mantissa), so every product with a BF16 weight is exact. The
+@@ -1421,6 +1486,8 @@ __global__ void __launch_bounds__(kMixSmallThreads)
+  * issued up front instead of one per loop iteration. */
+ constexpr uint32_t kCollapseThreads = 1024;
+ constexpr uint32_t kCollapsePer = 8;
++/* The routed rows a decode MoE sum adds (the model's top-k). */
++constexpr uint32_t kCollapseRows = 6;
+ 
+ template<uint32_t kHcN>
+ __global__ void __launch_bounds__(kCollapseThreads)
+@@ -3990,6 +4057,63 @@ uint32_t max_comp_len(uint32_t pos0, uint32_t n, uint32_t ratio) {
+ 
+ }  // namespace
+ 
++__global__ void bridge_kernel() {}
++
++extern "C" void ds41_v41_bridge(uint64_t bytes) {
++  static const bool enabled = [] {
++    const char* e = std::getenv("DS41_BRIDGE");
++    return e == nullptr || e[0] != '0';
++  }();
++  if (!enabled || bytes < DS41_V41_BRIDGE_BYTES)
++    return;
++  /* A failed launch only loses the head start: clear its error so the next
++   * launch check does not report it. */
++  if (hipExtLaunchKernel(reinterpret_cast<const void*>(bridge_kernel), dim3(1),
++                         dim3(32), nullptr, 0, nullptr, nullptr, nullptr,
++                         hipExtAnyOrderLaunch) != hipSuccess)
++    (void)hipGetLastError();
++}
++
++static bool launch_bf16_batch_tile(const uint16_t* w, const float* x,
++                                   float* out, uint32_t rows, uint32_t k,
++                                   uint32_t n, uint32_t groups, uint32_t m) {
++  const uint32_t rows_per_block = kThreads / 32;
++  if (n < 2 || n > 8 || (groups > 1 && m % rows_per_block != 0))
++    return false;
++  const dim3 bgrid((rows + rows_per_block - 1) / rows_per_block);
++  switch (n) {
++    case 2:
++      matmul_bf16_vec8_batch_tile_kernel<2>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    case 3:
++      matmul_bf16_vec8_batch_tile_kernel<3>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    case 4:
++      matmul_bf16_vec8_batch_tile_kernel<4>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    case 5:
++      matmul_bf16_vec8_batch_tile_kernel<5>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    case 6:
++      matmul_bf16_vec8_batch_tile_kernel<6>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    case 7:
++      matmul_bf16_vec8_batch_tile_kernel<7>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++    default:
++      matmul_bf16_vec8_batch_tile_kernel<8>
++          <<<bgrid, kThreads>>>(w, x, out, rows, k, groups, m);
++      break;
++  }
++  return true;
++}
++
+ extern "C" int ds41_v41_matmul_bf16(const uint16_t* w, const float* x,
+                                     float* out, uint32_t rows, uint32_t k,
+                                     uint32_t n) {
+@@ -4017,6 +4141,19 @@ extern "C" int ds41_v41_matmul_bf16(const uint16_t* w, const float* x,
+           <<<dim3(rows / 64, tiles.y), 256>>>(w, x, out, rows, k, n);
+     return launch_ok("bf16 matmul");
+   }
++  /* Two to eight tokens: read each weight row once and fold it into one
++   * accumulator per token. The per-token arithmetic matches the single-token
++   * kernel exactly, so outputs are unchanged. */
++  if (n > 1 && n <= 8 && k % 256 == 0 && (uintptr_t)w % 16 == 0 &&
++      (uintptr_t)x % 16 == 0) {
++    if (launch_bf16_batch_tile(w, x, out, rows, k, n, 1, rows))
++      return launch_ok("bf16 matmul");
++    const uint32_t rows_per_block = kThreads / 32;
++    const dim3 bgrid((rows + rows_per_block - 1) / rows_per_block);
++    matmul_bf16_vec8_batch_kernel<8>
++        <<<bgrid, kThreads>>>(w, x, out, rows, k, n, 1, rows);
++    return launch_ok("bf16 matmul");
++  }
+   if (k % 256 == 0 && (uintptr_t)w % 16 == 0 && (uintptr_t)x % 16 == 0)
+     matmul_bf16_vec8_kernel<<<dim3(grid.x, n), kThreads>>>(w, x, out, rows, k);
+   else
+@@ -4032,6 +4169,8 @@ extern "C" int ds41_v41_matmul_bf16_batch(const uint16_t* w, const float* x,
+       n > 8 || groups == 0 || m == 0 || rows != groups * m ||
+       (uintptr_t)w % 16 != 0 || (uintptr_t)x % 16 != 0)
+     return 1;
++  if (launch_bf16_batch_tile(w, x, out, rows, k, n, groups, m))
++    return launch_ok("bf16 batch matmul");
+   const uint32_t rows_per_block = kThreads / 32;
+   const dim3 grid((rows + rows_per_block - 1) / rows_per_block);
+   matmul_bf16_vec8_batch_kernel<8>
+@@ -4758,7 +4897,7 @@ namespace {
+  * Computes the exact same per-stream expanded values as hc_expand_kernel /
+  * hc_expand_sum_kernel, stores them to `out`, and immediately folds them into
+  * the RMSNorm collapse without reading `out` back from memory. */
+-template<bool kSum>
++template<bool kSum, uint32_t kRows = 0>
+ __global__ void __launch_bounds__(kCollapseThreads)
+     hc_expand_collapse_norm_kernel(const float* x, const float* extra,
+                                    uint32_t rows, const float* residual,
+@@ -4789,8 +4928,19 @@ __global__ void __launch_bounds__(kCollapseThreads)
+       float yt;
+       if constexpr (kSum) {
+         yt = extra ? extra[t * dim + i] : 0.0f;
+-        for (uint32_t r = 0; r < rows; r++)
+-          yt += x[(t * rows + r) * dim + i];
++        if constexpr (kRows > 0) {
++          /* All rows load before the first add, which keep their order. */
++          float xr[kRows];
++#pragma unroll
++          for (uint32_t r = 0; r < kRows; r++)
++            xr[r] = x[(t * kRows + r) * dim + i];
++#pragma unroll
++          for (uint32_t r = 0; r < kRows; r++)
++            yt += xr[r];
++        } else {
++          for (uint32_t r = 0; r < rows; r++)
++            yt += x[(t * rows + r) * dim + i];
++        }
+       } else {
+         yt = x[t * dim + i];
+       }
+@@ -5183,8 +5333,17 @@ extern "C" int ds41_v41_hc_expand_sum_collapse_norm(
+     return 1;
+   if (n == 0)
+     return 0;
+-  hc_expand_collapse_norm_kernel<true><<<n, kCollapseThreads>>>(
+-      x, extra, rows, residual, post, comb, out, pre, norm_w, xn, dim, eps);
++  static const bool collapse_rows = [] {
++    const char* e = std::getenv("DS41_COLLAPSE_ROWS");
++    return e == nullptr || e[0] != '0';
++  }();
++  if (collapse_rows && rows == kCollapseRows)
++    hc_expand_collapse_norm_kernel<true, kCollapseRows>
++        <<<n, kCollapseThreads>>>(x, extra, rows, residual, post, comb, out,
++                                  pre, norm_w, xn, dim, eps);
++  else
++    hc_expand_collapse_norm_kernel<true><<<n, kCollapseThreads>>>(
++        x, extra, rows, residual, post, comb, out, pre, norm_w, xn, dim, eps);
+   return launch_ok("hc expand sum collapse norm");
+ }
+ 
+@@ -5193,7 +5352,7 @@ extern "C" int ds41_v41_router_bf16_route(const uint16_t* w, const float* x,
+                                           int32_t* ids, float* weights,
+                                           uint32_t n_experts, uint32_t dim,
+                                           uint32_t k, float route_scale,
+-                                          uint32_t n) {
++                                          uint32_t n, hipStream_t stream) {
+   if (n == 0)
+     return 0;
+   if (n > DS41_V41_ROUTER_FUSED_MAX_TOKENS || n_experts == 0 ||
+@@ -5202,7 +5361,7 @@ extern "C" int ds41_v41_router_bf16_route(const uint16_t* w, const float* x,
+     return 1;
+   if (n == 1) {
+     const uint32_t gx = (n_experts + 3u) / 4u;
+-    router_bf16_route_single_kernel<<<gx, 128>>>(
++    router_bf16_route_single_kernel<<<gx, 128, 0, stream>>>(
+         w, x, logits, bias, ids, weights, n_experts, dim, k, route_scale);
+     return launch_ok("router bf16 route");
+   }
+@@ -5210,10 +5369,12 @@ extern "C" int ds41_v41_router_bf16_route(const uint16_t* w, const float* x,
+   const uint32_t waves = threads / 32u;
+   const uint32_t gx = (n_experts + waves - 1u) / waves;
+   if (n <= 4)
+-    router_bf16_route_kernel<4><<<dim3(gx, 1), threads>>>(
++    router_bf16_route_kernel<4><<<dim3(gx, 1), threads, 0, stream>>>(
+         w, x, logits, bias, ids, weights, n_experts, dim, k, route_scale, n);
+   else
+-    router_bf16_route_kernel<8><<<dim3(gx, (n + 7u) / 8u), threads>>>(
+-        w, x, logits, bias, ids, weights, n_experts, dim, k, route_scale, n);
++    router_bf16_route_kernel<8>
++        <<<dim3(gx, (n + 7u) / 8u), threads, 0, stream>>>(
++            w, x, logits, bias, ids, weights, n_experts, dim, k, route_scale,
++            n);
+   return launch_ok("router bf16 route");
+ }
+diff --git c/src/models/deepseek41flash/runtime/v41_decode.cpp w/src/models/deepseek41flash/runtime/v41_decode.cpp
+index dbcca17..8bcddc9 100644
+--- c/src/models/deepseek41flash/runtime/v41_decode.cpp
++++ w/src/models/deepseek41flash/runtime/v41_decode.cpp
+@@ -65,6 +65,9 @@ constexpr uint32_t kPromptDecodeRows = 6;
+  * of the next layer's routed experts, which the store's adoption gate
+  * mirrors; smaller batches send ordinary ones (see predict_next_layer). */
+ constexpr uint32_t kPrefillPredictTokens = 1024;
++/* A prompt batch predicts its next layer only once a layer read at least
++ * 1/kPredictMissShare of its route rows. */
++constexpr uint32_t kPredictMissShare = 64;
+ constexpr uint32_t kTraceK = 12;
+ /* Trace mode records router predictions up to kTraceLeads layers ahead for
+  * batches of up to kTraceRows rows (decode, verification, short turns and
+@@ -897,6 +900,13 @@ struct ds41_decoder : Activations {
+   /* Recorded after the router so the store reads the routes while the
+    * shared expert runs; without it the store's copy waits for the stream. */
+   hipEvent_t routes_ready = nullptr;
++  /* The last rows whose last-layer FFN this evaluation uses (its logit
++   * rows); the routes of the rows before them are dropped there. */
++  uint32_t last_ffn_rows = UINT32_MAX;
++  /* A decode batch's router runs here, beside the shared expert's gate/up:
++   * both read only the FFN input, recorded ready in router_start. */
++  hipStream_t router_stream = nullptr;
++  hipEvent_t router_start = nullptr;
+   /* hc_mix's side stream: mixes overlap the projections of their half. */
+   hipStream_t mix_stream = nullptr;
+   hipEvent_t mix_start = nullptr, mix_done = nullptr;
+@@ -1900,7 +1910,7 @@ void predict_layer(ds41_decoder* d, uint32_t target, uint32_t n) {
+                 w->router_bf16 + (uint64_t)target * n_expert(d) * DS41_N_EMBD,
+                 d->xn, d->router, f32(d, nl->ffn_exp_probs_b), d->pred_ids,
+                 d->pred_w, n_expert(d), DS41_N_EMBD, used,
+-                DS41_EXPERT_WEIGHT_SCALE, n) == 0
++                DS41_EXPERT_WEIGHT_SCALE, n, nullptr) == 0
+           : (router_logits(d, target, n) &&
+              ds41_v41_route(d->router, f32(d, nl->ffn_exp_probs_b), d->pred_ids,
+                             d->pred_w, n_expert(d), used,
+@@ -1922,6 +1932,15 @@ void predict_next_layer(ds41_decoder* d, uint32_t il, uint32_t n,
+     return;
+   if (!d->engine->expert_store || !d->pred_ok || il + 1 >= d->pass_end)
+     return;
++  /* Decode/verification batches do not prefetch predicted next-layer experts:
++   * the prefetch used read bandwidth and delayed demand reads. Prompt batches
++   * still predict; DS41_DECODE_PREFETCH=1 re-enables decode prefetch for A/B. */
++  static const bool decode_prefetch = [] {
++    const char* e = std::getenv("DS41_DECODE_PREFETCH");
++    return e != nullptr && e[0] == '1';
++  }();
++  if (!decode_prefetch && n <= DS41_DECODER_MAX_JOINT)
++    return;
+   d->pass_missed = d->pass_missed || misses_now;
+   if (n < kPrefillPredictTokens && !d->pass_missed)
+     return;
+@@ -1948,16 +1967,58 @@ bool predict_first_layer(ds41_decoder* d, uint32_t n) {
+   return true;
+ }
+ 
+-bool moe(ds41_decoder* d, uint32_t il, uint32_t n) {
++/* input_ready, when given, is an event recorded on the null stream after
++ * the FFN input and before anything else moe would wait behind; a side
++ * router waits on it instead of recording its own. */
++bool moe(ds41_decoder* d, uint32_t il, uint32_t n,
++         hipEvent_t input_ready = nullptr) {
+   const ds41_weights* w = d->engine->weights;
+   const ds41_layer_weights* l = &w->layer[il];
+   const int used = (int)DS41_N_EXPERT_USED;
+-  if (w->router_bf16 && n <= d->decode_rows &&
+-      n <= DS41_V41_ROUTER_FUSED_MAX_TOKENS && d->image_runs.empty()) {
++  const int gate_type = (int)l->ffn_gate_exps->type;
++  const int up_type = (int)l->ffn_up_exps->type;
++  const int down_type = (int)l->ffn_down_exps->type;
++  const int rows = (int)n * used;
++  /* Small batches take gate, up and SwiGLU in one pass when gate and up share
++   * a type (the IQ2 types too: the pair runs as fast as two mmvq launches). */
++  const bool fused_pair =
++      gate_type == up_type && (gate_type == (int)DS41_TENSOR_IQ1_S ||
++                               gate_type == (int)DS41_TENSOR_IQ1_M ||
++                               gate_type == (int)DS41_TENSOR_IQ2_XXS ||
++                               gate_type == (int)DS41_TENSOR_IQ2_XS ||
++                               gate_type == (int)DS41_TENSOR_IQ2_S);
++  const bool grouped =
++      n > 1 && n <= d->decode_rows && expert_block_bytes(gate_type) &&
++      expert_block_bytes(up_type) && expert_block_bytes(down_type);
++  const bool small = n == 1 || grouped;
++  const bool fused_router = w->router_bf16 && n <= d->decode_rows &&
++                            n <= DS41_V41_ROUTER_FUSED_MAX_TOKENS &&
++                            d->image_runs.empty();
++  /* A decode batch over the expert store routes on router_stream, beside
++   * the shared expert (queued below), and hands the store routes_ready from
++   * there. Nothing on the null stream reads the routes before the host has
++   * seen them land, except the last layer's dropped rows and the trace. */
++  static const bool side_router_enabled = [] {
++    const char* e = std::getenv("DS41_SIDE_ROUTER");
++    return e == nullptr || e[0] != '0';
++  }();
++  const bool side_router =
++      side_router_enabled && fused_router && d->router_stream &&
++      d->routes_ready && d->engine->expert_store && small && !d->tracing &&
++      !(il + 1 == DS41_N_LAYER && d->last_ffn_rows < n);
++  if (fused_router) {
++    hipStream_t stream = side_router ? d->router_stream : nullptr;
++    hipEvent_t start = input_ready ? input_ready : d->router_start;
++    if (side_router &&
++        ((!input_ready && hipEventRecord(start, nullptr) != hipSuccess) ||
++         hipStreamWaitEvent(stream, start, 0) != hipSuccess))
++      return false;
+     if (ds41_v41_router_bf16_route(
+             w->router_bf16 + (uint64_t)il * n_expert(d) * DS41_N_EMBD, d->xn,
+             d->router, f32(d, l->ffn_exp_probs_b), d->route_ids, d->route_w,
+-            n_expert(d), DS41_N_EMBD, used, DS41_EXPERT_WEIGHT_SCALE, n))
++            n_expert(d), DS41_N_EMBD, used, DS41_EXPERT_WEIGHT_SCALE, n,
++            stream) ||
++        (side_router && hipEventRecord(d->routes_ready, stream) != hipSuccess))
+       return false;
+   } else {
+     if (!router_logits(d, il, n) ||
+@@ -1979,6 +2040,13 @@ bool moe(ds41_decoder* d, uint32_t il, uint32_t n) {
+                        n_expert(d), used, DS41_EXPERT_WEIGHT_SCALE, hi - lo))
+       return false;
+   }
++  /* Rows whose last-layer output nothing reads skip their routed experts:
++   * a dropped route reads and computes nothing. */
++  if (il + 1 == DS41_N_LAYER && d->last_ffn_rows < n &&
++      hipMemsetAsync(d->route_ids, 0xFF,
++                     (uint64_t)(n - d->last_ffn_rows) * used * sizeof(int32_t),
++                     nullptr) != hipSuccess)
++    return false;
+   if (d->tracing && n <= kTraceRows && !trace_predict(d, il, n))
+     return false;
+   /* The replayed rows of a prompt's last batch are its last trace_tail rows. */
+@@ -1987,22 +2055,6 @@ bool moe(ds41_decoder* d, uint32_t il, uint32_t n) {
+       !trace_predict(d, il, d->trace_tail,
+                      d->xn + (uint64_t)(n - d->trace_tail) * kDim))
+     return false;
+-  const int gate_type = (int)l->ffn_gate_exps->type;
+-  const int up_type = (int)l->ffn_up_exps->type;
+-  const int down_type = (int)l->ffn_down_exps->type;
+-  const int rows = (int)n * used;
+-  /* Small batches take gate, up and SwiGLU in one pass when gate and up share
+-   * a type (the IQ2 types too: the pair runs as fast as two mmvq launches). */
+-  const bool fused_pair =
+-      gate_type == up_type && (gate_type == (int)DS41_TENSOR_IQ1_S ||
+-                               gate_type == (int)DS41_TENSOR_IQ1_M ||
+-                               gate_type == (int)DS41_TENSOR_IQ2_XXS ||
+-                               gate_type == (int)DS41_TENSOR_IQ2_XS ||
+-                               gate_type == (int)DS41_TENSOR_IQ2_S);
+-  const bool grouped =
+-      n > 1 && n <= d->decode_rows && expert_block_bytes(gate_type) &&
+-      expert_block_bytes(up_type) && expert_block_bytes(down_type);
+-  const bool small = n == 1 || grouped;
+   const bool f16_gate =
+       !small && gate_type == up_type && routed_f16_type(gate_type);
+   const bool f16_down = !small && routed_f16_down_type(down_type);
+@@ -2056,7 +2108,17 @@ bool moe(ds41_decoder* d, uint32_t il, uint32_t n) {
+     StreamWork& w = *static_cast<StreamWork*>(context);
+     if (!w.shared_done && !shared_moe(w.d, w.layer, w.n, w.x16))
+       return false;
+-    predict_next_layer(w.d, w.il, w.n, info && info->miss_rows > 0);
++    /* A layer that read only a few of its rows (a cache holding nearly
++     * every expert) predicts nothing worth a router pass: the prediction's
++     * reads of experts the next layer does not route cost more than the
++     * rare misses it would hide. */
++    static const bool predict_gate_enabled = [] {
++      const char* e = std::getenv("DS41_PREDICT_GATE");
++      return e == nullptr || e[0] != '0';
++    }();
++    if (!predict_gate_enabled || !info ||
++        (uint64_t)info->miss_rows * kPredictMissShare >= info->rows)
++      predict_next_layer(w.d, w.il, w.n, info && info->miss_rows > 0);
+     if (!info || !info->hit_ids || info->miss_rows == 0 ||
+         info->miss_rows == info->rows || !w.fused || !(w.f16 || w.small))
+       return true;
+@@ -2136,7 +2198,8 @@ bool moe(ds41_decoder* d, uint32_t il, uint32_t n) {
+      * the layer. Prefill keeps it in the read overlap, where the gap is
+      * small next to its reads. */
+     if (small && d->routes_ready) {
+-      if (hipEventRecord(d->routes_ready, nullptr) != hipSuccess ||
++      if ((!side_router && hipEventRecord(d->routes_ready, nullptr) !=
++                              hipSuccess) ||
+           !shared_moe(d, l, n, shared_x16))
+         return false;
+       work.shared_done = true;
+@@ -2409,9 +2472,11 @@ bool block(ds41_decoder* d, uint32_t il, int prev, int next, uint32_t n,
+     return false;
+   /* The FFN uses this layer's attention pre-mix; its own pre-mix feeds the next
+    * attention. */
++  /* A side-stream mix recorded mix_start right after the FFN input. */
++  const bool side_mix = d->mix_stream && n <= kMixStreamTokens;
+   if (!hc_mix(d, l->hc_ffn_fn, l->hc_ffn_scale, l->hc_ffn_base, d->h2,
+               d->pre[prev], d->ffn_post, d->ffn_comb, n) ||
+-      !moe(d, il, n) || !join_mix(d, n))
++      !moe(d, il, n, side_mix ? d->mix_start : nullptr) || !join_mix(d, n))
+     return false;
+   if (then && mixed) {
+     if (ds41_v41_hc_expand_sum_collapse_norm(
+@@ -2807,6 +2872,11 @@ ds41_decoder* ds41_decoder_create(ds41_engine* engine, uint32_t context) {
+       hipStreamCreateWithFlags(&d->mix_stream, hipStreamNonBlocking) !=
+           hipSuccess)
+     d->mix_stream = nullptr;
++  if (hipEventCreateWithFlags(&d->router_start, hipEventDisableTiming) !=
++          hipSuccess ||
++      hipStreamCreateWithFlags(&d->router_stream, hipStreamNonBlocking) !=
++          hipSuccess)
++    d->router_stream = nullptr;
+   d->host_h.resize((uint64_t)kHc * kDim);
+   d->host_ids.resize(DS41_N_EXPERT_USED);
+   return d;
+@@ -2828,7 +2898,11 @@ void ds41_decoder_destroy(ds41_decoder* d) {
+     (void)hipStreamSynchronize(d->mix_stream);
+     (void)hipStreamDestroy(d->mix_stream);
+   }
+-  for (hipEvent_t event : {d->mix_start, d->mix_done})
++  if (d->router_stream) {
++    (void)hipStreamSynchronize(d->router_stream);
++    (void)hipStreamDestroy(d->router_stream);
++  }
++  for (hipEvent_t event : {d->mix_start, d->mix_done, d->router_start})
+     if (event)
+       (void)hipEventDestroy(event);
+   if (d->pred_pinned)
+@@ -2851,8 +2925,13 @@ uint64_t ds41_decoder_wide_bytes(const ds41_decoder* d) {
+ uint32_t ds41_decoder_prefill_width(const ds41_decoder* d, uint64_t remaining) {
+   if (!d)
+     return 0;
++  static const uint64_t wide_prefill_tokens = [] {
++    const char* e = std::getenv("DS41_WIDE_THRESHOLD");
++    const uint64_t v = e ? std::strtoull(e, nullptr, 10) : 0;
++    return v ? v : kWidePrefillTokens;
++  }();
+   const uint64_t threshold =
+-      d->engine && !d->engine->expert_store ? kMaxBatch : kWidePrefillTokens;
++      d->engine && !d->engine->expert_store ? kMaxBatch : wide_prefill_tokens;
+   return ds41_decoder_wide_bytes(d) && remaining >= threshold
+              ? d->shared->wide.capacity
+              : ds41_decoder_batch_capacity(d);
+@@ -3346,6 +3425,8 @@ int eval_rows(ds41_decoder* d, const int* tokens, uint32_t n,
+   const uint32_t feature_rows = std::min(kept, DS41_DSPARK_FEATURE_ROWS);
+   d->feature_rows = 0;
+   d->window_floor = keep_from;
++  /* layer_fn reads the last row's routes. */
++  d->last_ffn_rows = layer_fn ? std::max(logit_rows, 1u) : logit_rows;
+   uint32_t rows = n;   // rows of the current layer
+   bool mixed = false;  // the previous block made this layer's attention mixes
+   for (uint32_t il = 0; il < DS41_N_LAYER && ok; il++) {
+@@ -3384,6 +3465,7 @@ int eval_rows(ds41_decoder* d, const int* tokens, uint32_t n,
+   d->window_floor = 0;
+   d->pass_end = DS41_N_LAYER;
+   d->trace_tail = 0;
++  d->last_ffn_rows = UINT32_MAX;
+ 
+   /* Final mix and norm for the requested rows, then the vocabulary projection
+    * in passes. */
+diff --git c/src/models/deepseek41flash/runtime/v41_session.cpp w/src/models/deepseek41flash/runtime/v41_session.cpp
+index 5dbee35..f54ea83 100644
+--- c/src/models/deepseek41flash/runtime/v41_session.cpp
++++ w/src/models/deepseek41flash/runtime/v41_session.cpp
+@@ -854,9 +854,13 @@ void finish_draft(Cycle& c, bool drafted) {
+   } else if (c.learned) {
+     c.tail = 0;
+   } else if (c.stochastic) {
++    static const float cut = [] {
++      if (const char* e = std::getenv("DS41_SAMPLED_DRAFT_CUT"))
++        return static_cast<float>(std::atof(e));
++      return ds41_session::kConfidentDraft;
++    }();
+     uint32_t confident = 0;
+-    while (confident < c.tail &&
+-           c.top[confident] >= ds41_session::kConfidentDraft)
++    while (confident < c.tail && c.top[confident] >= cut)
+       ++confident;
+     c.tail = confident;
+   }
+@@ -1118,15 +1122,22 @@ int finish(Cycle& c, char* error, size_t capacity,
+     /* Proportional clamped update + monotonic per-row floor prevents cold
+      * expert-miss spikes at width w from inverting verify_ms[w] >
+      * verify_ms[w+1] and ratcheting the policy onto w = 5. */
++    const float measured = ms(c.t1, t2);
+     const float ratio =
+-        std::clamp(ms(c.t1, t2) / std::max(p.verify_ms[c.tail], 1.0f), 0.5f,
+-                   2.0f) -
++        std::clamp(measured / std::max(p.verify_ms[c.tail], 1.0f), 0.5f, 2.0f) -
+         1.0f;
+     for (uint32_t w = 0; w <= DS41_DSPARK_BLOCK; w++)
+       p.verify_ms[w] = std::max(
+           1.0f,
+           p.verify_ms[w] *
+               (1.0f + (w == c.tail ? kPolicyRate : kPolicyShift) * ratio));
++    /* Verifying the drafts evaluates more rows than a plain step, so it
++     * bounds one from above. A session that drafts takes no plain steps to
++     * correct a plain-step time measured on a colder cache, and the floor
++     * below holds every width above it: without this bound a stale plain
++     * step kept drafts that verified nothing looking profitable. */
++    if (measured < p.verify_ms[0])
++      ema(p.verify_ms[0], measured);
+     for (uint32_t w = 1; w <= DS41_DSPARK_BLOCK; w++)
+       p.verify_ms[w] = std::max(p.verify_ms[w], p.verify_ms[w - 1] + 8.0f);
+   }
+diff --git c/src/runtime/hip/expert_stream/store.cpp w/src/runtime/hip/expert_stream/store.cpp
+index 439509b..508383b 100644
+--- c/src/runtime/hip/expert_stream/store.cpp
++++ w/src/runtime/hip/expert_stream/store.cpp
+@@ -228,10 +228,26 @@ constexpr uint32_t kTraceVersion = 2;
+ /* Read tasks are at most 1 MiB, cut at kDirectAlign file offsets: a missed
+  * expert's piece spreads over the workers instead of one worker's
+  * single-stream read (3 MB through dm-crypt: 4.2 ms as one read, 2.0 ms as
+- * three), and sixteen 1 MiB streams reach the drive's random-read rate. */
++ * three). Each worker also waits on its upload, so 32 workers keep the
++ * drive's queue full: a 4.5K-token prefill ran 4% faster than with 16, 48
++ * were slower, and 2 MiB tasks slowed decode's misses. */
+ constexpr uint64_t kReadBytes = 1ull << 20;
++/* A demand phase of at most kBurstBytes (seven 18 MiB experts) reads in
++ * kBurstReadBytes tasks instead. As a burst's last commands finish the
++ * drive has less and less queued, and with 1 MiB tasks that tail was a
++ * quarter of one expert's read: 7.05 ms against 6.55 ms (the drive alone
++ * needs 5.0-5.3 ms for 18 MiB at 3.4 GiB/s). 512 KiB is what one drive
++ * command carries here, so a phase issues no more commands than with 1 MiB
++ * tasks, which the kernel splits in two. Smaller tasks are faster still
++ * (128 KiB: 5.8 ms) but multiply the commands, and the drive throttles
++ * sooner the more commands it serves: 128 KiB tasks throttled a second
++ * consecutive run's replies to a third of their read speed. The gain fades
++ * with size (two experts 12.3 -> 11.7 ms, four none), so larger phases, the
++ * seed and prefetch keep 1 MiB and its fewer uploads. */
++constexpr uint64_t kBurstReadBytes = 512ull << 10;
++constexpr uint64_t kBurstBytes = 128ull << 20;
+ constexpr uint64_t kDirectAlign = 4096;
+-constexpr uint32_t kReadWorkers = 16;
++constexpr uint32_t kReadWorkers = 32;
+ 
+ constexpr uint32_t kNoSlot = std::numeric_limits<uint32_t>::max();
+ /* Eviction candidates kept per size class: the kVictims lowest keep values
+@@ -239,7 +255,7 @@ constexpr uint32_t kNoSlot = std::numeric_limits<uint32_t>::max();
+  * scan when the list runs dry or ages past kVictimsTicks prepares. Pops
+  * skip slots freed, reoccupied or used since the build, so the lists need
+  * no invalidation and the order among untouched slots is the scan's. */
+-constexpr size_t kVictims = 32;
++constexpr size_t kVictims = 128;
+ constexpr uint64_t kVictimsTicks = 512;
+ constexpr uint32_t kNoLayer = std::numeric_limits<uint32_t>::max();
+ 
+@@ -337,6 +353,7 @@ struct Prediction {
+ };
+ 
+ void PredictWork(Store::Impl* store);
++void WarmWork(Store::Impl* store);
+ 
+ /* A background read job submitted between demand phases. Workers run its
+  * tasks whenever no demand phase is active; the next prepare of the same
+@@ -494,25 +511,32 @@ public:
+   bool RunPhase(uint64_t next, const std::vector<ReadTask>& tasks,
+                 bool (*overlap)(void*, const Overlap*), void* overlap_context,
+                 const Overlap& info) {
++    /* A phase runs once per layer of every pass and decode step, so it wakes
++     * only as many workers as it has tasks: waking all 32 for a few reads
++     * queued them on the mutex ahead of the thread that launches the model's
++     * kernels, and cost a 400-row UD-IQ2_XXS prompt pass after a 12K-token
++     * prompt 5% against 16 workers (now level). It ends once its tasks
++     * finished and no prefetch task is in flight: a worker busy with one
++     * joins the phase when that task ends. */
+     {
+       std::lock_guard lock(mutex_);
+       demand_ = &tasks;
+       demand_next_ = 0;
+-      parked_workers_ = 0;
++      demand_done_ = 0;
+       phase_failed_.store(false);
+       ++wake_;
+-      start_.notify_all();
+     }
++    for (size_t i = 0, n = std::min(tasks.size(), threads_.size()); i < n; ++i)
++      start_.notify_one();
+     const bool overlap_ok = !overlap || overlap(overlap_context, &info);
+     {
+       const auto wait_start = std::chrono::steady_clock::now();
+       std::unique_lock lock(mutex_);
+-      done_.wait(lock, [this] { return parked_workers_ == threads_.size(); });
++      done_.wait(lock, [this] { return PhaseDone(); });
+       last_wait_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::steady_clock::now() - wait_start)
+                           .count();
+       demand_ = nullptr;
+-      parked_workers_ = 0;
+       /* After the phase: a job submitted mid-phase runs next; otherwise the
+        * parked next-window job resumes. Both target `next`; anything else
+        * was overtaken by events and is not queued in the first place. */
+@@ -530,10 +554,19 @@ public:
+         ++wake_;
+       }
+     }
++    /* Also wakes the workers the phase left asleep, whose older wake count
++     * lets them join the resumed job: without them a cold 1500-token prompt
++     * prefetched less and ran 12% slower. */
+     start_.notify_all();
+     return overlap_ok && !phase_failed_.load();
+   }
+ 
++  /* Under mutex_ during a phase: its tasks finished, and no prefetch task
++   * runs. */
++  bool PhaseDone() const {
++    return demand_done_ == demand_->size() && pf_inflight_ == 0;
++  }
++
+   /* Time the last phase blocked on its reads after the overlapped work. */
+   uint64_t last_wait_ns() const { return last_wait_ns_; }
+ 
+@@ -688,13 +721,10 @@ private:
+               task = &(*demand_)[demand_next_++];
+               demand = true;
+             } else {
+-              /* Park once per phase: a worker that joined the phase from a
++              /* Leave the phase once: a worker that joined it from a
+                * prefetch task still holds an older wake count and would
+-               * otherwise wake for this phase again and park twice, which
+-               * overshoots the count RunPhase waits for. */
++               * otherwise wake for this phase again. */
+               seen = wake_;
+-              if (++parked_workers_ == threads_.size())
+-                done_.notify_one();
+               break;
+             }
+           } else if (pf_run_ && !pf_stop_ && pf_next_ < pf_->tasks.size()) {
+@@ -712,10 +742,15 @@ private:
+           // phase, so their failure ends the evaluation like a demand read.
+           if (!ok)
+             phase_failed_.store(true);
++          ++demand_done_;
++          if (PhaseDone())
++            done_.notify_one();
+         } else {
+           --pf_inflight_;
+           if (!ok && task->job_failed)
+             task->job_failed->store(true);
++          if (demand_ && PhaseDone())
++            done_.notify_one();
+           if (pf_stop_ && pf_inflight_ == 0)
+             pf_idle_.notify_all();
+         }
+@@ -732,12 +767,12 @@ private:
+   std::condition_variable start_, done_, pf_idle_;
+   const std::vector<ReadTask>* demand_ = nullptr;
+   size_t demand_next_ = 0;
++  size_t demand_done_ = 0;  // the phase's tasks finished
+   std::atomic<bool> phase_failed_{false};
+   std::shared_ptr<PrefetchJob> pf_, pending_, parked_;
+   bool pf_run_ = false, pf_stop_ = false, resolving_ = false;
+   size_t pf_next_ = 0;
+   uint32_t pf_inflight_ = 0;
+-  uint32_t parked_workers_ = 0;
+   uint64_t last_wait_ns_ = 0;
+   uint64_t wake_ = 0;
+   bool stopping_ = false;
+@@ -801,6 +836,18 @@ struct Store::Impl {
+    * job when the event lands, so reads start during the layer the caller
+    * is still computing instead of when its phase would. */
+   std::thread predictor;
++  /* An idle SSD leaves its active power state: a 4 KiB direct read took
++   * 0.15 ms up to 24 ms after the previous one and 0.95 ms from 33 ms on
++   * (Flash-Next's n-gram table). A decode step is longer than that, so a
++   * missed expert paid the wake-up. While decode-sized prepare calls keep
++   * arriving, this thread reads one page every kWarmInterval, until
++   * kWarmWindow after the last one. */
++  std::thread warmer;
++  std::mutex warm_mutex;
++  std::condition_variable warm_cv;
++  bool warm_armed = false;
++  bool warm_stopping = false;
++  std::chrono::steady_clock::time_point warm_until{};
+   std::mutex pred_mutex;
+   std::condition_variable pred_cv, pred_done;
+   std::vector<Prediction> pred_queue;
+@@ -828,7 +875,9 @@ struct Store::Impl {
+   std::array<const uint8_t**, kMaxPieces> table_host{};
+   std::array<const uint8_t**, kMaxPieces> table{};
+   uint64_t table_entries = 0;  // n_layer * n_expert
+-  uint32_t table_stride = 0;   // Layout::table_experts, or n_expert
++  /* Each entry's position in Policy::ranking (unranked: past every ranked). */
++  std::vector<uint32_t> rank_of;
++  uint32_t table_stride = 0;  // Layout::table_experts, or n_expert
+   /* The tables of the last Prepare, as Overlap::table and its result. */
+   std::array<const void*, kMaxPieces> prepared{};
+   int32_t* split = nullptr;
+@@ -883,9 +932,21 @@ struct Store::Impl {
+   struct VictimList {
+     std::vector<Victim> entries;
+     size_t next = 0;
+-    uint64_t built = 0;  // tick of the build; 0 never built
++    uint64_t built = 0;       // tick of the build; 0 never built
++    bool class_bound = true;  // the rule it was built with
+   };
+   std::vector<VictimList> victims;  // per class, indexed like free_slots
++  /* Whether evictions keep to the own class (above). A prompt batch, of
++   * more than Policy::recent_rows tokens, may take larger classes' slots, so
++   * the cache follows a prompt's expert mix; decode keeps each class's
++   * slots, which a prompt's small-class experts would otherwise fill. The
++   * bound is decode scale rather than sweep_tokens: a long prompt's last
++   * pass is often shorter than sweep_tokens (21,101 tokens in 4,096-row
++   * passes end with 621), and evicting it like decode handed the prompt's
++   * slots back before the next prompt (the following prompts' prefill
++   * 4-6% slower on DeepSeek V4.1 Flash at a 92 GiB cache). Set per
++   * prepare. */
++  bool class_bound = true;
+   std::array<uint8_t*, kReadWorkers> read_buffers{};
+   std::unique_ptr<ReadPool> readers;
+   uint64_t cache_limit = 0;
+@@ -913,6 +974,13 @@ struct Store::Impl {
+     pred_cv.notify_all();
+     if (predictor.joinable())
+       predictor.join();
++    {
++      std::lock_guard lock(warm_mutex);
++      warm_stopping = true;
++    }
++    warm_cv.notify_all();
++    if (warmer.joinable())
++      warmer.join();
+     readers.reset();
+     if (trace)
+       (void)std::fclose(trace);
+@@ -1052,7 +1120,15 @@ struct Store::Impl {
+       if ((!range.base || NeedsSettle(range)) &&
+           std::chrono::steady_clock::now() < settle_retry)
+         return false;
++      const auto map_start = std::chrono::steady_clock::now();
+       const MapResult mapped = MapClassPages(device, range, bytes, chunk);
++      if (mapped == MapResult::kMapped) {
++        stats.map_bytes += bytes;
++        stats.map_ns += static_cast<uint64_t>(
++            std::chrono::duration_cast<std::chrono::nanoseconds>(
++                std::chrono::steady_clock::now() - map_start)
++                .count());
++      }
+       if (mapped == MapResult::kUnsettled) {
+         // Not the heap: a later growth tries again, after a back-off.
+         settle_backoff =
+@@ -1101,33 +1177,57 @@ struct Store::Impl {
+     return true;
+   }
+ 
+-  /* Refills the class's victim list with one pass over the slots: the
+-   * kVictims lowest keep values among occupied slots of class `own` or
+-   * larger, ascending. A batch's protected hits are handled at pop time
+-   * (the protection differs per prepare). */
++  /* Refills the class's victim list: the kVictims lowest keep values among
++   * occupied slots of class `own`, ascending, or among larger classes when
++   * `own` has none, so a smaller class does not take a larger class's slots
++   * while its own can be reused. Without class_bound, among class `own`
++   * and larger at once. With class_bound, a smaller class's expert in the
++   * class's slots (a prompt's) competes on its keep value per byte of the
++   * slot: evicting all of those first made each decode hand back slots the
++   * next prompt read again (2-4K-token prompts after 128-token answers
++   * 8-9% slower on DeepSeek V4.1 Flash), and plain keep values kept most of
++   * them through decode (decode +2% instead of +7%). A batch's protected
++   * hits are handled at pop time (the protection differs per prepare). */
+   void rebuild_victims(uint32_t own) {
+     VictimList& list = victims[own];
++    list.class_bound = class_bound;
+     list.entries.clear();
+     list.next = 0;
+     list.built = tick;
+     const auto lower = [](const Victim& a, const Victim& b) {
+       return a.score < b.score;  // max-heap of the kVictims smallest
+     };
+-    for (uint32_t i = 0; i < slots.size(); ++i) {
+-      const Slot& s = slots[i];
+-      if (s.layer == kNoSlot || s.size_class < own)
+-        continue;
+-      const Entry& e = entry(s.layer, s.expert);
+-      const Victim v{keep(s.layer, s.expert), i, s.layer, s.expert, e.last};
+-      if (list.entries.size() < kVictims) {
+-        list.entries.push_back(v);
+-        std::push_heap(list.entries.begin(), list.entries.end(), lower);
+-      } else if (v.score < list.entries.front().score) {
+-        std::pop_heap(list.entries.begin(), list.entries.end(), lower);
+-        list.entries.back() = v;
+-        std::push_heap(list.entries.begin(), list.entries.end(), lower);
++    const auto scan = [&](bool larger) {
++      for (uint32_t i = 0; i < slots.size(); ++i) {
++        const Slot& s = slots[i];
++        if (s.layer == kNoSlot ||
++            (larger ? s.size_class <= own : s.size_class != own))
++          continue;
++        const Entry& e = entry(s.layer, s.expert);
++        /* Decode weighs an expert held in a larger class's slot by the
++         * bytes it occupies: its keep value (minus its scaled age) grows by
++         * the slot's size over its own. */
++        const uint32_t held = layer_class[s.layer];
++        const double score =
++            keep(s.layer, s.expert) *
++            (class_bound && held < s.size_class
++                 ? static_cast<double>(class_bytes[s.size_class]) /
++                       static_cast<double>(class_bytes[held])
++                 : 1.0);
++        const Victim v{score, i, s.layer, s.expert, e.last};
++        if (list.entries.size() < kVictims) {
++          list.entries.push_back(v);
++          std::push_heap(list.entries.begin(), list.entries.end(), lower);
++        } else if (v.score < list.entries.front().score) {
++          std::pop_heap(list.entries.begin(), list.entries.end(), lower);
++          list.entries.back() = v;
++          std::push_heap(list.entries.begin(), list.entries.end(), lower);
++        }
+       }
+-    }
++    };
++    scan(false);
++    if (list.entries.empty() || !class_bound)
++      scan(true);
+     std::sort(list.entries.begin(), list.entries.end(), lower);
+   }
+ 
+@@ -1167,6 +1267,7 @@ struct Store::Impl {
+     for (;;) {
+       VictimList& list = victims[own];
+       if (!rebuilt && (list.built == 0 || tick - list.built >= kVictimsTicks ||
++                       list.class_bound != class_bound ||
+                        list.next >= list.entries.size())) {
+         rebuild_victims(own);
+         rebuilt = true;
+@@ -1251,8 +1352,14 @@ struct Store::Impl {
+       const auto score = [&](uint32_t i) {
+         return keep(slots[i].layer, slots[i].expert);
+       };
++      const auto rank = [&](uint32_t i) {
++        return rank_of[uint64_t{slots[i].layer} * n_expert + slots[i].expert];
++      };
++      /* Equal scores (every seeded expert before its first use) keep the
++       * better ranked: slot order would drop the last seeded layers whole. */
+       std::stable_sort(all.begin(), all.end(), [&](uint32_t a, uint32_t b) {
+-        return score(a) > score(b);
++        const double sa = score(a), sb = score(b);
++        return sa != sb ? sa > sb : rank(a) < rank(b);
+       });
+       std::vector<bool> keep(slots.size(), false);
+       for (size_t k = 0; k < all.size() && k < kept_slots; ++k)
+@@ -1402,6 +1509,11 @@ std::unique_ptr<Store> Store::Create(const Layout& layout,
+   store->entry_table =
+       std::make_unique<Entry[]>(uint64_t{n_layer} * layout.experts);
+   store->table_entries = uint64_t{n_layer} * layout.experts;
++  store->rank_of.assign(store->table_entries,
++                        static_cast<uint32_t>(policy.ranking.size()));
++  for (size_t i = 0; i < policy.ranking.size(); ++i)
++    store->rank_of[uint64_t{policy.ranking[i].layer} * layout.experts +
++                   policy.ranking[i].expert] = static_cast<uint32_t>(i);
+   store->table_stride =
+       layout.table_experts ? layout.table_experts : layout.experts;
+   store->read_margin = layout.read_margin_bytes;
+@@ -1525,6 +1637,7 @@ std::unique_ptr<Store> Store::Create(const Layout& layout,
+   }
+   try {
+     store->predictor = std::thread(PredictWork, store);
++    store->warmer = std::thread(WarmWork, store);
+   } catch (const std::exception&) {
+     return nullptr;
+   }
+@@ -1695,7 +1808,8 @@ bool prefetch(Store::Impl* store, uint32_t layer, const int32_t* experts,
+ std::array<uint32_t, kMaxPieces> piece_order(const Store::Impl* store,
+                                              uint32_t layer);
+ void append_projection(const Store::Impl* store, uint32_t layer, uint32_t p,
+-                       uint32_t e, uint8_t* dst, std::vector<ReadTask>& tasks);
++                       uint32_t e, uint8_t* dst, std::vector<ReadTask>& tasks,
++                       uint64_t unit);
+ 
+ }  // namespace
+ 
+@@ -1780,7 +1894,8 @@ static bool seed_cache(Store::Impl* store) {
+       const uint32_t p = order[pi];
+       for (const auto& [e, slot_id] : layer_list) {
+         append_projection(store, l, p, e,
+-                          store->slots[slot_id].data + within[p], tasks);
++                          store->slots[slot_id].data + within[p], tasks,
++                          kReadBytes);
+         bytes += src[p].bytes;
+       }
+     }
+@@ -1811,6 +1926,8 @@ static bool seed_cache(Store::Impl* store) {
+         std::chrono::duration<double>(t_read - begin).count();
+     const double map_s = std::chrono::duration<double>(t_map - begin).count();
+     const double read_s = std::chrono::duration<double>(t_read - t_map).count();
++    store->stats.seed_read_bytes += bytes;
++    store->stats.seed_read_ns += static_cast<uint64_t>(read_s * 1e9);
+     gufo::server::Logger::LogFormatted(
+         gufo::server::LogLevel::kInfo, store->policy.log_tag.c_str(),
+         "expert seed (%s): cached %u of %zu experts (%zu ranked) from %.2f GiB "
+@@ -1849,10 +1966,10 @@ std::array<uint32_t, kMaxPieces> piece_order(const Store::Impl* store,
+ }
+ 
+ /* The bytes of the next task of a span at `offset` with `left` bytes to
+- * go: at most kReadBytes, ending on a kDirectAlign file offset unless it
++ * go: at most `unit`, ending on a kDirectAlign file offset unless it
+  * ends the span, so neighbouring direct reads share no block. */
+-uint64_t task_bytes(uint64_t offset, uint64_t left) {
+-  const uint64_t cut = (offset + kReadBytes) / kDirectAlign * kDirectAlign;
++uint64_t task_bytes(uint64_t offset, uint64_t left, uint64_t unit) {
++  const uint64_t cut = (offset + unit) / kDirectAlign * kDirectAlign;
+   return std::min(left, cut - offset);
+ }
+ 
+@@ -1860,9 +1977,9 @@ uint64_t task_bytes(uint64_t offset, uint64_t left) {
+  * a worker reads a task whole into its pinned buffer. */
+ void append_reads(platform::PlatformFile file, platform::PlatformFile direct,
+                   uint64_t offset, uint64_t bytes, uint8_t* dst,
+-                  std::vector<ReadTask>& tasks) {
++                  std::vector<ReadTask>& tasks, uint64_t unit) {
+   for (uint64_t done = 0; done < bytes;) {
+-    const uint64_t n = task_bytes(offset + done, bytes - done);
++    const uint64_t n = task_bytes(offset + done, bytes - done, unit);
+     tasks.push_back({file, direct, offset + done, n, dst + done});
+     done += n;
+   }
+@@ -1873,18 +1990,19 @@ void append_reads(platform::PlatformFile file, platform::PlatformFile direct,
+  * tail from the tails file, queued next to each other so the two drives read
+  * together. */
+ void append_projection(const Store::Impl* store, uint32_t layer, uint32_t p,
+-                       uint32_t e, uint8_t* dst, std::vector<ReadTask>& tasks) {
++                       uint32_t e, uint8_t* dst, std::vector<ReadTask>& tasks,
++                       uint64_t unit) {
+   const Source& src = store->source[layer][p];
+   const uint64_t offset = src.offset + (uint64_t)e * src.bytes;
+   const TailSource& t = store->tail[layer][p];
+   if (!platform::FileValid(store->tail_file) || !t.stride) {
+-    append_reads(src.file, src.direct, offset, src.bytes, dst, tasks);
++    append_reads(src.file, src.direct, offset, src.bytes, dst, tasks, unit);
+     return;
+   }
+-  append_reads(src.file, src.direct, offset, t.cut, dst, tasks);
++  append_reads(src.file, src.direct, offset, t.cut, dst, tasks, unit);
+   append_reads(store->tail_file, store->tail_direct,
+                t.first + (uint64_t)e * t.stride, src.bytes - t.cut, dst + t.cut,
+-               tasks);
++               tasks, unit);
+ }
+ 
+ /* Demand read tasks. Experts with a stage row (`row_of`, assigned in
+@@ -1899,6 +2017,18 @@ std::vector<ReadTask> build_read_tasks(const Store::Impl* store, uint32_t layer,
+   const auto& src = store->source[layer];
+   const uint32_t n_pieces = store->n_pieces;
+   const uint32_t n_expert = store->n_expert;
++  // A phase of a few experts reads in small tasks (kBurstReadBytes).
++  uint64_t phase_bytes = 0;
++  for (uint32_t e = 0; e < n_expert; ++e)
++    if (row_of[e] != kNoSlot || base_of[e])
++      for (uint32_t p = 0; p < n_pieces; ++p)
++        phase_bytes += src[p].bytes;
++  static const bool burst_reads = [] {
++    const char* e = std::getenv("DS41_BURST_READS");
++    return e == nullptr || e[0] != '0';
++  }();
++  const uint64_t unit =
++      burst_reads && phase_bytes <= kBurstBytes ? kBurstReadBytes : kReadBytes;
+   const std::array<uint32_t, kMaxPieces> order = piece_order(store, layer);
+   std::array<uint64_t, kMaxPieces> within{};  // piece offsets in a slot
+   for (uint32_t p = 1; p < n_pieces; ++p)
+@@ -1915,18 +2045,19 @@ std::vector<ReadTask> build_read_tasks(const Store::Impl* store, uint32_t layer,
+       uint8_t* dst =
+           store->stage[0][p] + (uint64_t)row_of[first] * src[p].bytes;
+       if (platform::FileValid(store->tail_file)) {
+-        append_projection(store, layer, p, first, dst, tasks);
++        append_projection(store, layer, p, first, dst, tasks, unit);
+         continue;
+       }
+       while (e < n_expert && row_of[e] != kNoSlot)
+         ++e;
+       append_reads(src[p].file, src[p].direct,
+                    src[p].offset + (uint64_t)first * src[p].bytes,
+-                   (e - first) * src[p].bytes, dst, tasks);
++                   (e - first) * src[p].bytes, dst, tasks, unit);
+     }
+     for (uint32_t e = 0; e < n_expert; ++e)
+       if (base_of[e])
+-        append_projection(store, layer, p, e, base_of[e] + within[p], tasks);
++        append_projection(store, layer, p, e, base_of[e] + within[p], tasks,
++                          unit);
+   }
+   return tasks;
+ }
+@@ -1971,7 +2102,8 @@ void append_expert_tasks(const Store::Impl* store, uint32_t layer, uint32_t row,
+     const uint32_t p = order[i];
+     append_projection(
+         store, layer, p, e,
+-        store->stage[1][p] + (uint64_t)row * store->stage_stride[p], tasks);
++        store->stage[1][p] + (uint64_t)row * store->stage_stride[p], tasks,
++        kReadBytes);
+   }
+ }
+ 
+@@ -2030,6 +2162,52 @@ std::shared_ptr<PrefetchJob> build_prefetch_job(
+   return job;
+ }
+ 
++constexpr auto kWarmInterval = std::chrono::milliseconds(10);
++constexpr auto kWarmWindow = std::chrono::milliseconds(250);
++
++void WarmWork(Store::Impl* store) {
++  /* The first expert piece with a direct handle: a buffered read of a
++   * cached page would not reach the drive. */
++  platform::PlatformFile file = platform::kInvalidFile;
++  uint64_t offset = 0;
++  for (const auto& layer : store->source) {
++    for (const Source& src : layer)
++      if (platform::FileValid(src.direct)) {
++        file = src.direct;
++        offset = src.offset / kDirectAlign * kDirectAlign;
++        break;
++      }
++    if (platform::FileValid(file))
++      break;
++  }
++  if (!platform::FileValid(file))
++    return;
++  std::vector<uint8_t> buffer(2 * kDirectAlign);
++  uint8_t* page = buffer.data() +
++                  (kDirectAlign -
++                   reinterpret_cast<uintptr_t>(buffer.data()) % kDirectAlign) %
++                      kDirectAlign;
++  std::unique_lock lock(store->warm_mutex);
++  for (;;) {
++    store->warm_cv.wait(
++        lock, [&] { return store->warm_stopping || store->warm_armed; });
++    while (!store->warm_stopping && store->warm_armed) {
++      if (store->warm_cv.wait_for(lock, kWarmInterval,
++                                  [&] { return store->warm_stopping; }))
++        break;
++      if (std::chrono::steady_clock::now() >= store->warm_until) {
++        store->warm_armed = false;
++        break;
++      }
++      lock.unlock();
++      (void)read_at(file, page, kDirectAlign, offset);
++      lock.lock();
++    }
++    if (store->warm_stopping)
++      return;
++  }
++}
++
+ void PredictWork(Store::Impl* store) {
+   for (;;) {
+     Prediction prediction{};
+@@ -2135,6 +2313,18 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+     store->trace_started = true;
+   }
+   const size_t n_routes = static_cast<size_t>(n_tokens) * top_k;
++  static const bool warmer_enabled = [] {
++    const char* e = std::getenv("DS41_WARMER");
++    return e == nullptr || e[0] != '0';
++  }();
++  if (warmer_enabled && n_tokens <= policy.recent_rows) {
++    std::lock_guard lock(store->warm_mutex);
++    store->warm_until = start + kWarmWindow;
++    if (!store->warm_armed) {
++      store->warm_armed = true;
++      store->warm_cv.notify_one();
++    }
++  }
+   std::vector<int32_t> ids(n_routes);
+   if (routes_ready) {
+     if (!store->routes_stream &&
+@@ -2217,8 +2407,11 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+       ++recent[id];
+   }
+   ++store->tick;
+-  if (layer == 0)
++  if (layer == 0) {
+     store->stats.tokens += n_tokens;
++    if (n_tokens > policy.recent_rows && n_tokens <= policy.narrow_rows)
++      store->stats.narrow_tokens += n_tokens;
++  }
+   const uint64_t now = store->clock[layer];
+   std::vector<uint8_t>& missing = store->missing;
+   std::vector<uint8_t>& admit = store->admit;
+@@ -2242,8 +2435,9 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+     entry.last = store->tick;
+     // A large prefill scans most experts. Admit its final rows and unusually
+     // frequent experts, rather than displacing the decode working set.
+-    admit[e] = n_tokens <= policy.recent_rows || recent[e] ||
+-               counts[e] >= std::max(4u, n_tokens / 32);
++    admit[e] =
++        n_tokens <= policy.recent_rows || recent[e] ||
++        counts[e] >= std::max(4u, std::min(n_tokens, policy.narrow_rows) / 32);
+   }
+   /* Resolve the background job before planning the phase: the table and the
+    * demand reads both need its compact row assignment. */
+@@ -2267,6 +2461,7 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+   std::shared_ptr<PrefetchJob> adopted;
+   uint64_t dropped = 0;
+   uint64_t trace_demand = 0, trace_adopted = 0, trace_read_wait = 0;
++  store->class_bound = n_tokens <= policy.recent_rows;
+   const bool phase = misses || !store->readers->Idle();
+   if (phase)
+     adopted = store->readers->Resolve(
+@@ -2458,6 +2653,12 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+       return abandon();
+     }
+     store->stats.read_wait_ns += store->readers->last_wait_ns();
++    const bool narrow =
++        n_tokens > policy.recent_rows && n_tokens <= policy.narrow_rows;
++    if (narrow) {
++      store->stats.narrow_read_wait_ns += store->readers->last_wait_ns();
++      store->stats.narrow_bytes_read += demand_bytes;
++    }
+     store->stats.bytes_read += demand_bytes;
+     trace_read_wait = store->readers->last_wait_ns();
+     trace_demand = demand_bytes;
+@@ -2466,6 +2667,8 @@ bool prepare(Store::Impl* store, uint32_t layer, const int32_t* routes,
+       trace_adopted = bytes;
+       store->stats.bytes_read += bytes;
+       store->stats.prefetch_bytes += bytes;
++      if (narrow)
++        store->stats.narrow_bytes_read += bytes;
+     }
+   } else if (overlap && !overlap(overlap_context, &info)) {
+     return abandon();
+diff --git c/src/runtime/hip/expert_stream/store.hpp w/src/runtime/hip/expert_stream/store.hpp
+index 11190f0..cb0af9f 100644
+--- c/src/runtime/hip/expert_stream/store.hpp
++++ w/src/runtime/hip/expert_stream/store.hpp
+@@ -89,8 +89,15 @@ struct Policy {
+   double seed_uses = 0.5;
+   /* Once full, a batch larger than recent_rows tokens admits only the
+    * experts its last recent_rows tokens route and those it routes at least
+-   * max(4, tokens / 32) times. */
++   * max(4, min(tokens, narrow_rows) / 32) times: a wide prefill pass admits
++   * what the narrow passes it replaces would have. Batches up to recent_rows
++   * tokens (decode) evict within their size class; larger ones may take
++   * larger classes' slots. */
+   uint32_t recent_rows = 16;
++  /* Rows of a default (narrow) prompt pass. Batches of more than
++   * recent_rows and at most narrow_rows tokens feed the narrow prompt
++   * counters of Stats. */
++  uint32_t narrow_rows = 2048;
+   /* Batches of at least sweep_tokens adopt a prefill-scale prefetch. */
+   uint32_t sweep_tokens = 1024;
+   uint32_t demand_stage_rows = 64;    // expert rows the demand stage holds
+@@ -112,6 +119,19 @@ struct Stats {
+   uint64_t cache_bytes = 0;
+   uint64_t prefetch_bytes = 0;          // staged by background prefetch jobs
+   uint64_t prefetch_dropped_bytes = 0;  // prefetched bytes no prepare consumed
++  /* Narrow prompt passes (Policy::narrow_rows): their tokens, the expert
++   * bytes their layers read (on demand or adopted from a prefetch) and the
++   * time they waited for demand reads. */
++  uint64_t narrow_tokens = 0;
++  uint64_t narrow_bytes_read = 0;
++  uint64_t narrow_read_wait_ns = 0;
++  /* Cache pages mapped and the time it took (device page creation, mapping
++   * and any remap barrier): what this host charges for new GPU pages. */
++  uint64_t map_bytes = 0;
++  uint64_t map_ns = 0;
++  /* The seed's reads: what the drive delivers for a bulk expert read. */
++  uint64_t seed_read_bytes = 0;
++  uint64_t seed_read_ns = 0;
+ };
+ 
+ /* What Prepare stages for the layer, for work overlapped with the reads. The
